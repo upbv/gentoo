@@ -4,9 +4,11 @@
 ![Init](https://img.shields.io/badge/init-OpenRC-4B8BBE)
 ![Boot](https://img.shields.io/badge/boot-BIOS%20%2B%20GRUB-555555)
 ![Kernel](https://img.shields.io/badge/kernel-6.18.67-333333)
+![Desktop](https://img.shields.io/badge/desktop-Xfce%204.20-2284F2)
+![SDDM](https://img.shields.io/badge/display%20manager-SDDM%200.21-3B4252)
 
 > [!NOTE]
-> 本指南记录了一次实际执行并验证通过的 Gentoo Linux 安装过程：在 VMware 虚拟机中从官方 LiveCD 启动，使用 `stage3-amd64-openrc` 安装到 20 GiB 磁盘，传统 BIOS + GRUB 引导，OpenRC 初始化系统。
+> 本指南记录了一次实际执行并验证通过的 Gentoo Linux 安装过程：在 VMware 虚拟机中从官方 LiveCD 启动，使用 `stage3-amd64-openrc` 安装到 20 GiB 磁盘，传统 BIOS + GRUB 引导，OpenRC 初始化系统，并安装 **Xfce 4.20 + SDDM** 桌面环境。
 
 ## 目录
 
@@ -22,6 +24,7 @@
 - [8. 系统基础配置（密码、SSH、服务、时间）](#8-系统基础配置密码ssh服务时间)
 - [9. 卸载并重启](#9-卸载并重启)
 - [10. 验证安装结果](#10-验证安装结果)
+- [11. 安装 Xfce 桌面与 SDDM](#11-安装-xfce-桌面与-sddm)
 - [常见问题与踩坑记录](#常见问题与踩坑记录)
 - [参考链接](#参考链接)
 
@@ -41,8 +44,10 @@
 | 内核 | `sys-kernel/gentoo-kernel-bin` 6.18.67 + dracut initramfs |
 | 引导器 | GRUB 2.16-r2（`i386-pc`，安装到 `/dev/sda` MBR） |
 | init 系统 | OpenRC |
+| Profile | 基础安装 `default/linux/amd64/23.0` → 桌面安装 `default/linux/amd64/23.0/desktop` |
+| 桌面环境 | Xfce 4.20 + SDDM 0.21（X11，modesetting + glamor） |
 | 主机名 / 时区 | `gentoo` / `Asia/Shanghai`（硬件时钟 UTC） |
-| 登录账号 | `root` / `login`（实验环境，建议安装后立即修改） |
+| 登录账号 | `root` / `login`（SSH）；`puppy` / `login`（桌面图形登录，wheel/audio/video/input/usb/render 组） |
 
 ### 分区与 UUID
 
@@ -64,6 +69,7 @@
 8. 设置 root 密码、SSH、服务、时钟
 9. 卸载并重启进入新系统
 10. SSH 验证挂载、网络、服务
+11. 切换 desktop profile，安装 Xfce + SDDM，配置桌面用户与图形登录
 
 ## 1. 启动 LiveCD 并确认环境
 
@@ -405,6 +411,226 @@ free -h
 | SSH | 0.0.0.0:22 / [::]:22 监听，root 密码登录成功 |
 | 日志 | 无影响启动的错误（仅无线 regulatory.db 缺失等无害提示） |
 
+## 11. 安装 Xfce 桌面与 SDDM
+
+在基础系统验证通过后，以 root 通过 SSH 登录继续安装桌面。
+
+| 组件 | 版本 / 软件包 |
+| --- | --- |
+| Profile | `default/linux/amd64/23.0/desktop` |
+| 桌面 | Xfce 4.20（`xfce-base/xfce4-meta`、`x11-terms/xfce4-terminal`） |
+| 显示管理器 | SDDM 0.21（`gui-apps/sddm`、`gui-apps/sddm-gentoo-config`） |
+| Xorg | `x11-base/xorg-server` 21.1.26、`x11-base/xorg-drivers` |
+| 字体 | `media-fonts/dejavu`、`media-fonts/noto-cjk` |
+| 桌面用户 | `puppy` / `login`（wheel、audio、video、input、usb、render 组） |
+
+### 11.1 切换 desktop profile 并预演
+
+```bash
+eselect profile set default/linux/amd64/23.0/desktop
+eselect profile show
+
+# 预演（不会真正安装）
+emerge -puDN @world --getbinpkg --binpkg-respect-use=y
+```
+
+> [!TIP]
+> desktop profile 会启用大量全局 USE（`X dbus elogind gtk gui opengl pipewire pulseaudio qt6 wayland ...`），触发一批已安装包重建。本次预演结果：`@world` 仅 147 个包（145 个二进制 + 2 个源码），几乎全部走 binhost，速度很快。
+
+如果出现 USE 依赖缺失：
+
+```text
+emerge: there are no ebuilds built with USE flags to satisfy ">=dev-libs/libdbusmenu-16.04.0[gtk3]"
+```
+
+添加：
+
+```bash
+echo "dev-libs/libdbusmenu gtk3" >> /etc/portage/package.use/xfce
+```
+
+### 11.2 预演完整安装列表
+
+```bash
+emerge -puDN @world \
+  xfce-base/xfce4-meta \
+  x11-terms/xfce4-terminal \
+  gui-apps/sddm \
+  x11-base/xorg-server \
+  x11-base/xorg-drivers \
+  x11-apps/xinit \
+  media-fonts/dejavu \
+  media-fonts/noto-cjk \
+  --getbinpkg --binpkg-respect-use=y
+```
+
+> [!IMPORTANT]
+> 这是 2026-12 Portage 树中的包名：SDDM 已从旧文档常见的 `x11-misc/sddm` 迁移到 **`gui-apps/sddm`**，此外还有 `gui-apps/sddm-gentoo-config`（提供 `DisplayServer=x11` 配置和 `display-manager-init` 服务脚本）。
+
+本次预演共 **312 个包**：303 个二进制包 + 9 个源码编译包（`xdg-utils`、`tumbler`、`xfburn`、`xfce4-settings`、`gvfs`、`pipewire`、`xfce4-panel`、`thunar`、`grub` 重建），均为中小型 C 包，没有 LLVM/Rust 级别的大包。
+
+### 11.3 安装桌面
+
+```bash
+emerge -uDN @world \
+  xfce-base/xfce4-meta \
+  x11-terms/xfce4-terminal \
+  gui-apps/sddm \
+  x11-base/xorg-server \
+  x11-base/xorg-drivers \
+  x11-apps/xinit \
+  media-fonts/dejavu \
+  media-fonts/noto-cjk \
+  --getbinpkg --binpkg-respect-use=y
+```
+
+> [!NOTE]
+> 安装完成后 `/usr/share/xsessions/xfce.desktop`（X11 会话）由 `xfce4-session` 提供；`/usr/share/wayland-sessions/xfce-wayland.desktop` 是实验性 Wayland 会话。SDDM 主配置无需手写，`sddm-gentoo-config` 已放置 `/etc/sddm.conf.d/01gentoo.conf`（`DisplayServer=x11`）。
+
+### 11.4 创建桌面用户并配置服务
+
+```bash
+useradd -m -G wheel,audio,video,input,usb,render -s /bin/bash puppy
+echo "puppy:login" | chpasswd
+id puppy
+
+# SDDM 作为显示管理器
+sed -i 's/^DISPLAYMANAGER=.*/DISPLAYMANAGER="sddm"/' /etc/conf.d/display-manager
+
+# 服务依赖顺序：dbus + elogind 放 boot；display-manager-setup + display-manager 放 default
+rc-update add dbus boot
+rc-update add elogind boot
+rc-update add display-manager-setup default
+rc-update add display-manager default
+
+# 可选：把 OpenRC 启动日志记录到 /var/log/rc.log，便于排查
+sed -i 's/^#rc_logger="NO"/rc_logger="YES"/' /etc/rc.conf
+```
+
+> [!IMPORTANT]
+> 服务依赖关系要配对：
+> - `elogind` 的 init 脚本里有 `need dbus`，所以 `dbus` 与 `elogind` 应放在**同一 runlevel（boot）**；若 `dbus` 留在 default，`elogind` 在 boot 阶段可能无法启动。
+> - `display-manager` 有 `need display-manager-setup`，必须把 `display-manager-setup` 加入某个 runlevel（这里放 default），否则 `display-manager` 会被跳过。
+
+> [!NOTE]
+> Xorg 对 VMware SVGA（vmwgfx）默认先尝试 `vmware` 驱动（未安装，会有一条非致命 `Failed to load module "vmware"` 警告），随后自动回退到内置的 `modesetting` 驱动，glamor 启用 OpenGL 4.6，工作正常。若想消除该警告，可把 `vmware` 加入 `VIDEO_CARDS` 并重装 `x11-base/xorg-drivers`。
+
+### 11.5 首次启动时遇到的三个坑
+
+重启后如果 SDDM 没出现或需要修复，检查以下几点。
+
+#### 坑 1：OpenRC 缓存导致新服务开机不启动
+
+现象：重启后 `dbus`、`elogind`、`display-manager` 状态为 stopped，`rc-status --all` 也看不到它们。
+
+原因：基础安装时曾把系统时钟调快过 8 小时，安装早期生成的 `/var/cache/rc/deptree` 带有**未来时间戳**（12/16 05:28），OpenRC 认为缓存比后来安装的 init 脚本更新，始终不重建依赖树缓存，于是开机时忽略了新装的 `dbus`、`elogind`、`display-manager`、`display-manager-setup`。
+
+修复：
+
+```bash
+# 1) 删除陈旧缓存并重新生成
+rm -f /var/cache/rc/deptree /run/openrc/deptree
+rc-status --all >/dev/null    # 触发重建
+grep -c "display-manager" /run/openrc/deptree   # 应能查到
+
+# 2) 修正所有未来时间戳的文件（mtime > 当前时间）
+NOW=$(date '+%Y-%m-%d %H:%M:%S')
+find /etc /usr /var /root /home /opt /srv /boot -newermt "$NOW" \
+  -exec touch -h -d "$NOW" {} + 2>/dev/null
+
+# 3) 确认服务顺序后再重启
+rc-update show | grep -E "dbus|elogind|display-manager"
+```
+
+> [!CAUTION]
+> 任何修改过系统时钟的操作都可能留下未来时间戳，进而触发 OpenRC `WARNING: clock skew detected!` 和依赖缓存失效。装完系统后应尽早校准时钟，并检查 `find /etc /usr /var -newermt "$(date)"` 是否为空。
+
+#### 坑 2：elogind seat0 没有图形设备（`CanGraphical=no`）
+
+现象：SDDM 进程启动但一直不拉起 Xorg；`loginctl show-seat seat0` 显示 `CanGraphical=no`；`udevadm info -q property -n /dev/dri/card0` 没有 `TAGS=:master-of-seat:seat:`。
+
+原因：elogind 的 udev 规则是本次安装才落盘的，而 udev 在开机早期已加载完规则；运行中又未重新触发设备事件。
+
+修复（手动启动服务时用；正常重启后 udev 会在开机时自动打标签）：
+
+```bash
+udevadm control --reload
+udevadm trigger --action=change
+udevadm info -q property -n /dev/dri/card0 | grep -E 'TAGS|ID_SEAT'
+loginctl show-seat seat0 | grep CanGraphical    # CanGraphical=yes
+```
+
+#### 坑 3：默认选到 Xfce Wayland 会话导致崩溃 / SDDM 卡在 VT8
+
+现象：SDDM 登录界面默认会话是 `Xfce Session (Wayland)`，登录后 `startxfce4 --wayland` 立即退出（exit code 1），SDDM 重试显示时 Xorg 停在 `vt_event_wait`，界面不再出现。
+
+修复：
+
+```bash
+# 禁用实验性 Wayland 会话（只保留 X11 的 xfce.desktop）
+mv /usr/share/wayland-sessions/xfce-wayland.desktop \
+   /usr/share/wayland-sessions/xfce-wayland.desktop.disabled
+
+# 固定 SDDM 记住的默认会话为 X11 Xfce
+cat > /var/lib/sddm/state.conf <<'EOF'
+[Last]
+User=puppy
+Session=/usr/share/xsessions/xfce.desktop
+EOF
+chown sddm:sddm /var/lib/sddm/state.conf
+```
+
+另外，开机时 SDDM 通过 `VT_OPENQRY` 选择第一个空闲 VT；如果它比 tty1–6 的 agetty 先启动，会抢到 VT2 而不是 VT7。调整 `/etc/inittab`，把 `c1`–`c6` 的 agetty 放到 `l3` 之前：
+
+```text
+l2:2:wait:/sbin/openrc nonetwork
+c1:12345:respawn:/sbin/agetty --noclear 38400 tty1 linux
+c2:2345:respawn:/sbin/agetty 38400 tty2 linux
+...
+c6:2345:respawn:/sbin/agetty 38400 tty6 linux
+l3:3:wait:/sbin/openrc default
+```
+
+> [!TIP]
+> SDDM 日志是 `/var/log/sddm.log`，Xorg 日志是 `/var/log/Xorg.0.log`，OpenRC 启动记录是 `/var/log/rc.log`。`rc-service display-manager status`、`ps aux | grep -E 'sddm|Xorg|xfce'`、`loginctl list-sessions` 可以快速定位图形登录问题。
+
+### 11.6 验证桌面
+
+```bash
+# 服务状态
+rc-service dbus status
+rc-service elogind status
+rc-service display-manager status
+rc-status --all
+
+# 会话与进程
+loginctl show-seat seat0 | grep -E 'CanGraphical|ActiveSession'
+loginctl list-sessions
+ps -eo user,pid,cmd | grep -E 'xfce4-session|xfwm4|xfdesktop|xfce4-panel|sddm|/usr/bin/X' | grep -v grep
+
+# 显卡驱动
+grep -E 'using VT number|modesetting|glamor: Using|EE\)' /var/log/Xorg.0.log
+cat /sys/class/tty/tty0/active
+```
+
+验证通过的状态：
+
+| 检查项 | 结果 |
+| --- | --- |
+| SDDM | `display-manager` started，SDDM 0.21 运行中 |
+| 显示服务器 | Xorg 21.1.26 在 VT7，`modesetting` 驱动 + glamor OpenGL 4.6（vmwgfx） |
+| elogind seat0 | `CanGraphical=yes`，`ActiveSession=1` |
+| 登录用户 | `puppy` 在 tty7 active；会话命令 `startxfce4` |
+| Xfce 进程 | `xfce4-session`、`xfwm4`、`xfsettingsd`、`xfce4-panel`、`xfdesktop`、`xfce4-power-manager`、`xfce4-terminal` 等 |
+| 音频 | `wireplumber` + `pipewire` + `pipewire-pulse` 自动启动 |
+| 服务 | boot：`dbus`、`elogind`；default：`display-manager-setup`、`display-manager`、`sshd`、`dhcpcd` |
+| 重启日志 | `/var/log/rc.log` 最新一次 boot/default 无 error/failed/clock skew |
+| 磁盘占用 | `/` 已用约 6.2G / 15G（剩余约 7.8G） |
+| 网络 | `ens33` 192.168.100.159/24 不变 |
+
+> [!TIP]
+> 桌面用户 `puppy` 的密码与 root 一样是 `login`，仅适合实验环境，安装完成后可用 `passwd puppy` 修改。如果需要图形音量控制，另行安装 `media-sound/pavucontrol`。
+
 ## 常见问题与踩坑记录
 
 ### stage3 解压报 `Compressed data is corrupt`
@@ -437,6 +663,21 @@ free -h
 > [!TIP]
 > 刚启动的 LiveCD 可能还没启动完 `sshd`；等一两分钟再连。若提示 host key 变化，执行 `ssh-keygen -R <ip>`。
 
+### 桌面安装后重启，`dbus` / `elogind` / `display-manager` 没随系统启动
+
+> [!TIP]
+> 检查 `/var/cache/rc/deptree` 是否带未来时间戳导致 OpenRC 缓存未更新。删除缓存重建依赖树并修正未来 mtime，详见 [11.5 坑 1](#坑-1openrc-缓存导致新服务开机不启动)。
+
+### SDDM 登录后立即回到登录界面 / 卡在 VT8
+
+> [!WARNING]
+> 默认会话误选了实验性的 `Xfce Session (Wayland)`（`startxfce4 --wayland` 会崩溃）。禁用 `xfce-wayland.desktop` 并在 `/var/lib/sddm/state.conf` 固定为 `/usr/share/xsessions/xfce.desktop`，详见 [11.5 坑 3](#坑-3默认选到-xfce-wayland-会话导致崩溃--sddm-卡在-vt8)。
+
+### SDDM 开机抢到 VT2 而不是 VT7
+
+> [!NOTE]
+> SDDM 用 `VT_OPENQRY` 选第一个空闲 VT。把 `/etc/inittab` 中的 `c1`–`c6` agetty 行移到 `l3` 之前，让 tty1–6 先被占用，SDDM 就会稳定使用 VT7。
+
 ## 参考链接
 
 - [Gentoo Handbook: AMD64](https://wiki.gentoo.org/wiki/Handbook:AMD64)
@@ -444,3 +685,6 @@ free -h
 - [Gentoo Binary Package Host 说明](https://wiki.gentoo.org/wiki/Binary_package_host)
 - [清华大学开源软件镜像站 · Gentoo](https://mirrors.tuna.tsinghua.edu.cn/gentoo/)
 - [GRUB2 Quick Start](https://wiki.gentoo.org/wiki/GRUB2_Quick_Start)
+- [Gentoo Wiki: Xfce](https://wiki.gentoo.org/wiki/Xfce)
+- [Gentoo Wiki: SDDM](https://wiki.gentoo.org/wiki/SDDM)
+- [Gentoo Wiki: Elogind](https://wiki.gentoo.org/wiki/Elogind)
